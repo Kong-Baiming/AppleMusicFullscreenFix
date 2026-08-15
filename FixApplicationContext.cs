@@ -1,0 +1,215 @@
+using System.Runtime.InteropServices;
+
+namespace AppleMusicFullscreenFix;
+
+internal sealed class FixApplicationContext : ApplicationContext
+{
+    private sealed record SavedWindowState(
+        IntPtr Hwnd,
+        uint ProcessId,
+        uint Style,
+        uint ExStyle,
+        Native.RECT WindowRect,
+        Native.WINDOWPLACEMENT Placement);
+
+    private readonly Dictionary<IntPtr, SavedWindowState> _fixedWindows = new();
+    private readonly NotifyIcon _trayIcon;
+    private readonly ToolStripMenuItem _startupMenuItem;
+    private readonly UiText _text;
+    private readonly System.Windows.Forms.Timer _eventTimer;
+    private readonly System.Windows.Forms.Timer _safetyTimer;
+    private readonly Native.WinEventProc _winEventCallback;
+    private readonly List<IntPtr> _eventHooks = new();
+    private int _eventPending = 1;
+    private bool _shuttingDown;
+
+    internal FixApplicationContext()
+    {
+        _text = UiText.Current;
+        var menu = new ContextMenuStrip();
+        menu.Items.Add(_text.SaveDiagnosticSnapshot, null, (_, _) => SaveDiagnosticSnapshot());
+        _startupMenuItem = new ToolStripMenuItem(_text.StartWithWindows)
+        {
+            Checked = StartupManager.IsEnabled()
+        };
+        _startupMenuItem.Click += (_, _) => ToggleStartup();
+        menu.Items.Add(_startupMenuItem);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(_text.ExitAndRestore, null, (_, _) => ExitThread());
+        menu.Opening += (_, _) => _startupMenuItem.Checked = StartupManager.IsEnabled();
+        _trayIcon = new NotifyIcon
+        {
+            Icon = LoadApplicationIcon(),
+            Text = _text.TrayTitle,
+            ContextMenuStrip = menu,
+            Visible = true
+        };
+
+        _winEventCallback = OnWinEvent;
+        AddHook(Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_FOREGROUND);
+        AddHook(Native.EVENT_SYSTEM_MOVESIZEEND, Native.EVENT_SYSTEM_MOVESIZEEND);
+        AddHook(Native.EVENT_SYSTEM_MINIMIZESTART, Native.EVENT_SYSTEM_MINIMIZEEND);
+        AddHook(Native.EVENT_OBJECT_DESTROY, Native.EVENT_OBJECT_LOCATIONCHANGE);
+
+        _eventTimer = new System.Windows.Forms.Timer { Interval = 200, Enabled = true };
+        _eventTimer.Tick += (_, _) =>
+        {
+            if (Interlocked.Exchange(ref _eventPending, 0) != 0) EvaluateWindows();
+        };
+        _safetyTimer = new System.Windows.Forms.Timer { Interval = 1500, Enabled = true };
+        _safetyTimer.Tick += (_, _) => EvaluateWindows();
+    }
+
+    private static Icon LoadApplicationIcon()
+    {
+        var path = Environment.ProcessPath;
+        return string.IsNullOrWhiteSpace(path)
+            ? SystemIcons.Application
+            : Icon.ExtractAssociatedIcon(path) ?? SystemIcons.Application;
+    }
+
+    private void AddHook(uint eventMin, uint eventMax)
+    {
+        var hook = Native.SetWinEventHook(eventMin, eventMax, IntPtr.Zero, _winEventCallback, 0, 0,
+            Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
+        if (hook != IntPtr.Zero) _eventHooks.Add(hook);
+    }
+
+    private void OnWinEvent(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint eventThread, uint eventTime)
+    {
+        if (_shuttingDown) return;
+        if (eventType < Native.EVENT_OBJECT_DESTROY || idObject == Native.OBJID_WINDOW)
+            Interlocked.Exchange(ref _eventPending, 1);
+    }
+
+    private void EvaluateWindows()
+    {
+        if (_shuttingDown) return;
+
+        foreach (var saved in _fixedWindows.Values.ToArray())
+        {
+            if (!WindowClassifier.TryCapture(saved.Hwnd, out var current) || current.ProcessId != saved.ProcessId)
+            {
+                _fixedWindows.Remove(saved.Hwnd);
+                continue;
+            }
+
+            if (current.IsFramedFullscreenCandidate ||
+                (current.IsAppleMusicWindow && !current.IsPrimary && current.WindowMatchesMonitor && current.Visible && !current.Iconic))
+            {
+                ApplyFix(current, saved);
+            }
+            else
+            {
+                Restore(saved, restoreOriginalRect: false);
+                _fixedWindows.Remove(saved.Hwnd);
+            }
+        }
+
+        var candidates = new List<WindowSnapshot>();
+        Native.EnumWindows((hwnd, _) =>
+        {
+            if (WindowClassifier.TryCapture(hwnd, out var candidate) && candidate.IsFramedFullscreenCandidate)
+                candidates.Add(candidate);
+            return true;
+        }, IntPtr.Zero);
+
+        foreach (var candidate in candidates)
+        {
+            if (_fixedWindows.ContainsKey(candidate.Hwnd)) continue;
+            var placement = new Native.WINDOWPLACEMENT { length = Marshal.SizeOf<Native.WINDOWPLACEMENT>() };
+            Native.GetWindowPlacement(candidate.Hwnd, ref placement);
+            var saved = new SavedWindowState(candidate.Hwnd, candidate.ProcessId, candidate.Style,
+                candidate.ExStyle, candidate.WindowRect, placement);
+            _fixedWindows.Add(candidate.Hwnd, saved);
+            ApplyFix(candidate, saved);
+        }
+    }
+
+    private static void ApplyFix(WindowSnapshot current, SavedWindowState saved)
+    {
+        var fixedStyle = current.Style & ~Native.FaultyFrameStyleMask;
+        var fixedExStyle = current.ExStyle & ~Native.FaultyFrameExStyleMask;
+        if (current.Style != fixedStyle) Native.SetStyle(current.Hwnd, fixedStyle);
+        if (current.ExStyle != fixedExStyle) Native.SetExStyle(current.Hwnd, fixedExStyle);
+        var monitor = current.MonitorInfo.rcMonitor;
+        Native.SetWindowPos(current.Hwnd, IntPtr.Zero, monitor.left, monitor.top, monitor.Width, monitor.Height,
+            Native.SWP_NOZORDER | Native.SWP_NOOWNERZORDER | Native.SWP_NOACTIVATE |
+            Native.SWP_FRAMECHANGED | Native.SWP_SHOWWINDOW);
+    }
+
+    private static void Restore(SavedWindowState saved, bool restoreOriginalRect)
+    {
+        if (!Native.IsWindow(saved.Hwnd)) return;
+        Native.GetWindowThreadProcessId(saved.Hwnd, out var pid);
+        if (pid != saved.ProcessId) return;
+
+        Native.SetStyle(saved.Hwnd, saved.Style);
+        Native.SetExStyle(saved.Hwnd, saved.ExStyle);
+        var rect = saved.WindowRect;
+        if (!restoreOriginalRect && Native.GetWindowRect(saved.Hwnd, out var currentRect)) rect = currentRect;
+        if (restoreOriginalRect)
+        {
+            var placement = saved.Placement;
+            placement.length = Marshal.SizeOf<Native.WINDOWPLACEMENT>();
+            Native.SetWindowPlacement(saved.Hwnd, ref placement);
+        }
+        var flags = Native.SWP_NOZORDER | Native.SWP_NOOWNERZORDER | Native.SWP_NOACTIVATE |
+                    Native.SWP_FRAMECHANGED;
+        if (restoreOriginalRect) flags |= Native.SWP_SHOWWINDOW;
+        Native.SetWindowPos(saved.Hwnd, IntPtr.Zero, rect.left, rect.top, rect.Width, rect.Height, flags);
+    }
+
+    private void SaveDiagnosticSnapshot()
+    {
+        try
+        {
+            var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "AppleMusicFullscreenFix", "Diagnostics");
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, $"diagnostic-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            File.WriteAllText(path, Diagnostic.Capture());
+            _trayIcon.ShowBalloonTip(3000, _text.DiagnosticSaved, path, ToolTipIcon.Info);
+        }
+        catch (Exception ex)
+        {
+            _trayIcon.ShowBalloonTip(3000, _text.DiagnosticSaveFailed, ex.Message, ToolTipIcon.Error);
+        }
+    }
+
+    private void ToggleStartup()
+    {
+        try
+        {
+            StartupManager.SetEnabled(!StartupManager.IsEnabled());
+            _startupMenuItem.Checked = StartupManager.IsEnabled();
+        }
+        catch (Exception ex)
+        {
+            _startupMenuItem.Checked = StartupManager.IsEnabled();
+            _trayIcon.ShowBalloonTip(3000, _text.StartupSettingFailed, ex.Message, ToolTipIcon.Error);
+        }
+    }
+
+    protected override void ExitThreadCore()
+    {
+        if (_shuttingDown) return;
+        _shuttingDown = true;
+        _eventTimer.Stop();
+        _safetyTimer.Stop();
+        foreach (var hook in _eventHooks) Native.UnhookWinEvent(hook);
+        foreach (var saved in _fixedWindows.Values.ToArray()) Restore(saved, restoreOriginalRect: true);
+        _fixedWindows.Clear();
+        _trayIcon.Visible = false;
+        _trayIcon.Dispose();
+        _eventTimer.Dispose();
+        _safetyTimer.Dispose();
+        base.ExitThreadCore();
+    }
+
+    public new void Dispose()
+    {
+        if (!_shuttingDown) ExitThreadCore();
+        base.Dispose();
+    }
+}

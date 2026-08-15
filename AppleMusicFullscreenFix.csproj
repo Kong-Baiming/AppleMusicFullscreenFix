@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyName>AppleMusicFullscreenFix</AssemblyName>
+    <RootNamespace>AppleMusicFullscreenFix</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>assets\app-icon.ico</ApplicationIcon>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Version>1.1.0</Version>
+    <AssemblyTitle>AppleMusicFullscreenFix</AssemblyTitle>
+    <Description>Repairs the framed Apple Music full-screen player on secondary Windows monitors.</Description>
+    <Authors>AppleMusicFullscreenFix contributors</Authors>
+    <Copyright>Copyright (c) 2026 AppleMusicFullscreenFix contributors</Copyright>
+    <NeutralLanguage>en</NeutralLanguage>
+  </PropertyGroup>
+</Project>
