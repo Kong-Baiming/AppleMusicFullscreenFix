@@ -11,9 +11,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>assets\app-icon.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <AssemblyTitle>AppleMusicFullscreenFix</AssemblyTitle>
-    <Description>Repairs the framed Apple Music full-screen player on secondary Windows monitors.</Description>
+    <Description>Fixes Apple Music full-screen borders and taskbar overlays on secondary Windows monitors.</Description>
     <Authors>AppleMusicFullscreenFix contributors</Authors>
     <Copyright>Copyright (c) 2026 AppleMusicFullscreenFix contributors</Copyright>
     <NeutralLanguage>en</NeutralLanguage>

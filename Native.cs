@@ -20,6 +20,7 @@ internal static class Native
     internal const uint WS_MINIMIZEBOX = 0x00020000;
     internal const uint WS_MAXIMIZEBOX = 0x00010000;
     internal const uint WS_EX_WINDOWEDGE = 0x00000100;
+    internal const uint WS_EX_TOPMOST = 0x00000008;
     internal const uint FaultyFrameStyleMask = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
     internal const uint FaultyFrameExStyleMask = WS_EX_WINDOWEDGE;
     internal const uint SWP_NOSIZE = 0x0001;
@@ -29,6 +30,8 @@ internal static class Native
     internal const uint SWP_FRAMECHANGED = 0x0020;
     internal const uint SWP_SHOWWINDOW = 0x0040;
     internal const uint SWP_NOOWNERZORDER = 0x0200;
+    internal static readonly IntPtr HWND_TOPMOST = new(-1);
+    internal static readonly IntPtr HWND_NOTOPMOST = new(-2);
     internal const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
     internal const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
     internal const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
@@ -40,6 +43,26 @@ internal static class Native
     internal const int OBJID_WINDOW = 0;
     internal const uint ATTACH_PARENT_PROCESS = 0xFFFFFFFF;
     internal static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new(-4);
+
+    [ComImport]
+    [Guid("602D4995-B13A-429B-A66E-1935E44F4317")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ITaskbarList2
+    {
+        [PreserveSig] int HrInit();
+        [PreserveSig] int AddTab(IntPtr hwnd);
+        [PreserveSig] int DeleteTab(IntPtr hwnd);
+        [PreserveSig] int ActivateTab(IntPtr hwnd);
+        [PreserveSig] int SetActiveAlt(IntPtr hwnd);
+        [PreserveSig] int MarkFullscreenWindow(IntPtr hwnd, [MarshalAs(UnmanagedType.Bool)] bool fullscreen);
+    }
+
+    [ComImport]
+    [Guid("56FDF344-FD6D-11D0-958A-006097C9A090")]
+    private class TaskbarListComObject { }
+
+    private static ITaskbarList2? _taskbarList;
+    private static bool _taskbarListUnavailable;
 
     internal delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
     internal delegate void WinEventProc(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint eventThread, uint eventTime);
@@ -132,6 +155,31 @@ internal static class Native
 
     internal static int IsCloaked(IntPtr hwnd) =>
         DwmGetWindowAttributeInt(hwnd, DWMWA_CLOAKED, out var value, sizeof(int)) == 0 ? value : -1;
+
+    internal static bool MarkFullscreenWindow(IntPtr hwnd, bool fullscreen)
+    {
+        if (_taskbarListUnavailable) return false;
+        try
+        {
+            if (_taskbarList == null)
+            {
+                _taskbarList = (ITaskbarList2)new TaskbarListComObject();
+                if (_taskbarList.HrInit() < 0)
+                {
+                    _taskbarList = null;
+                    _taskbarListUnavailable = true;
+                    return false;
+                }
+            }
+            return _taskbarList.MarkFullscreenWindow(hwnd, fullscreen) >= 0;
+        }
+        catch
+        {
+            _taskbarList = null;
+            _taskbarListUnavailable = true;
+            return false;
+        }
+    }
 
     internal static string TryGetProcessName(uint pid)
     {

@@ -10,7 +10,8 @@ internal sealed class FixApplicationContext : ApplicationContext
         uint Style,
         uint ExStyle,
         Native.RECT WindowRect,
-        Native.WINDOWPLACEMENT Placement);
+        Native.WINDOWPLACEMENT Placement,
+        bool RestoreOriginalWindowState);
 
     private readonly Dictionary<IntPtr, SavedWindowState> _fixedWindows = new();
     private readonly NotifyIcon _trayIcon;
@@ -94,8 +95,7 @@ internal sealed class FixApplicationContext : ApplicationContext
                 continue;
             }
 
-            if (current.IsFramedFullscreenCandidate ||
-                (current.IsAppleMusicWindow && !current.IsPrimary && current.WindowMatchesMonitor && current.Visible && !current.Iconic))
+            if (current.IsSecondaryFullscreenCandidate)
             {
                 ApplyFix(current, saved);
             }
@@ -109,7 +109,7 @@ internal sealed class FixApplicationContext : ApplicationContext
         var candidates = new List<WindowSnapshot>();
         Native.EnumWindows((hwnd, _) =>
         {
-            if (WindowClassifier.TryCapture(hwnd, out var candidate) && candidate.IsFramedFullscreenCandidate)
+            if (WindowClassifier.TryCapture(hwnd, out var candidate) && candidate.IsSecondaryFullscreenCandidate)
                 candidates.Add(candidate);
             return true;
         }, IntPtr.Zero);
@@ -120,7 +120,7 @@ internal sealed class FixApplicationContext : ApplicationContext
             var placement = new Native.WINDOWPLACEMENT { length = Marshal.SizeOf<Native.WINDOWPLACEMENT>() };
             Native.GetWindowPlacement(candidate.Hwnd, ref placement);
             var saved = new SavedWindowState(candidate.Hwnd, candidate.ProcessId, candidate.Style,
-                candidate.ExStyle, candidate.WindowRect, placement);
+                candidate.ExStyle, candidate.WindowRect, placement, candidate.HasFaultyFrame);
             _fixedWindows.Add(candidate.Hwnd, saved);
             ApplyFix(candidate, saved);
         }
@@ -133,9 +133,11 @@ internal sealed class FixApplicationContext : ApplicationContext
         if (current.Style != fixedStyle) Native.SetStyle(current.Hwnd, fixedStyle);
         if (current.ExStyle != fixedExStyle) Native.SetExStyle(current.Hwnd, fixedExStyle);
         var monitor = current.MonitorInfo.rcMonitor;
-        Native.SetWindowPos(current.Hwnd, IntPtr.Zero, monitor.left, monitor.top, monitor.Width, monitor.Height,
-            Native.SWP_NOZORDER | Native.SWP_NOOWNERZORDER | Native.SWP_NOACTIVATE |
+        Native.SetWindowPos(current.Hwnd, Native.HWND_TOPMOST,
+            monitor.left, monitor.top, monitor.Width, monitor.Height,
+            Native.SWP_NOOWNERZORDER | Native.SWP_NOACTIVATE |
             Native.SWP_FRAMECHANGED | Native.SWP_SHOWWINDOW);
+        Native.MarkFullscreenWindow(current.Hwnd, true);
     }
 
     private static void Restore(SavedWindowState saved, bool restoreOriginalRect)
@@ -143,6 +145,18 @@ internal sealed class FixApplicationContext : ApplicationContext
         if (!Native.IsWindow(saved.Hwnd)) return;
         Native.GetWindowThreadProcessId(saved.Hwnd, out var pid);
         if (pid != saved.ProcessId) return;
+
+        Native.MarkFullscreenWindow(saved.Hwnd, false);
+        if (!saved.RestoreOriginalWindowState)
+        {
+            var adoptedInsertAfter = (saved.ExStyle & Native.WS_EX_TOPMOST) != 0
+                ? Native.HWND_TOPMOST
+                : Native.HWND_NOTOPMOST;
+            Native.SetWindowPos(saved.Hwnd, adoptedInsertAfter, 0, 0, 0, 0,
+                Native.SWP_NOSIZE | Native.SWP_NOMOVE | Native.SWP_NOOWNERZORDER |
+                Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED);
+            return;
+        }
 
         Native.SetStyle(saved.Hwnd, saved.Style);
         Native.SetExStyle(saved.Hwnd, saved.ExStyle);
@@ -154,10 +168,12 @@ internal sealed class FixApplicationContext : ApplicationContext
             placement.length = Marshal.SizeOf<Native.WINDOWPLACEMENT>();
             Native.SetWindowPlacement(saved.Hwnd, ref placement);
         }
-        var flags = Native.SWP_NOZORDER | Native.SWP_NOOWNERZORDER | Native.SWP_NOACTIVATE |
-                    Native.SWP_FRAMECHANGED;
+        var insertAfter = (saved.ExStyle & Native.WS_EX_TOPMOST) != 0
+            ? Native.HWND_TOPMOST
+            : Native.HWND_NOTOPMOST;
+        var flags = Native.SWP_NOOWNERZORDER | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED;
         if (restoreOriginalRect) flags |= Native.SWP_SHOWWINDOW;
-        Native.SetWindowPos(saved.Hwnd, IntPtr.Zero, rect.left, rect.top, rect.Width, rect.Height, flags);
+        Native.SetWindowPos(saved.Hwnd, insertAfter, rect.left, rect.top, rect.Width, rect.Height, flags);
     }
 
     private void SaveDiagnosticSnapshot()

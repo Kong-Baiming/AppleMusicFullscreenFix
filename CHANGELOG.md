@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+Fixed the secondary-monitor taskbar remaining visible after the window frame was repaired. While the secondary fullscreen player is active, the utility temporarily keeps it above the taskbar and notifies Windows Shell that it is fullscreen. The original Z-order is restored on fullscreen exit and utility shutdown.
+
 ## 1.1.0
 
 Added a Start with Windows tray option and automatic Simplified Chinese, Traditional Chinese, English, Japanese, and Korean UI localization.

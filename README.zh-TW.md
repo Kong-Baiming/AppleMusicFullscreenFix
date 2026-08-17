@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [繁體中文](README.zh-TW.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-修正 Windows 版 Apple Music 在副顯示器進入全螢幕播放器或全螢幕歌詞後，頂端仍殘留視窗邊框的問題。
+修正 Windows 版 Apple Music 在副顯示器進入全螢幕播放器或全螢幕歌詞後，頂端殘留視窗邊框或底部工作列覆蓋畫面的問題。
 
 ## 使用
 
@@ -12,7 +12,7 @@
 
 ## 原理
 
-程式只處理副顯示器上與螢幕邊界吻合的 Apple Music 全螢幕視窗。它會暫時移除造成頂端非客戶區的視窗樣式，再依目前顯示器的實際邊界重新整理視窗；不會修改、注入或取代 Apple Music 的檔案。
+程式會暫時移除異常視窗樣式，不會修改、注入或取代 Apple Music 的檔案。
 
 ## 診斷
 

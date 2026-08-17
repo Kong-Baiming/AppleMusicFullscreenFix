@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [繁體中文](README.zh-TW.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-Fixes the top window border left behind when Apple Music for Windows enters the full-screen player or lyrics view on a secondary monitor.
+Fixes the top window border and taskbar overlay that can remain when Apple Music for Windows enters the full-screen player or lyrics view on a secondary monitor.
 
 ## Usage
 
@@ -12,7 +12,7 @@ Right-click the tray icon to save a diagnostic snapshot, start the app with Wind
 
 ## How it works
 
-The app only touches Apple Music windows that match a secondary monitor's bounds. It temporarily removes the window styles responsible for the non-client frame, then refreshes the window against the monitor's actual bounds. It does not modify, inject into, or replace any Apple Music files.
+The app temporarily removes faulty window styles. It does not modify, inject into, or replace any Apple Music files.
 
 ## Diagnostics
 

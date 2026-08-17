@@ -27,8 +27,10 @@ internal readonly record struct WindowSnapshot(
     internal bool ClientMatchesMonitor => WindowClassifier.RectNear(ClientRectScreen, MonitorInfo.rcMonitor, 1);
     internal bool HasFaultyFrame =>
         (Style & Native.FaultyFrameStyleMask) != 0 || (ExStyle & Native.FaultyFrameExStyleMask) != 0;
+    internal bool IsSecondaryFullscreenCandidate =>
+        IsAppleMusicWindow && Visible && !Cloaked && !Iconic && !IsPrimary && WindowMatchesMonitor;
     internal bool IsFramedFullscreenCandidate =>
-        IsAppleMusicWindow && Visible && !Cloaked && !Iconic && !IsPrimary && WindowMatchesMonitor && HasFaultyFrame;
+        IsSecondaryFullscreenCandidate && HasFaultyFrame;
 }
 
 internal static class WindowClassifier
