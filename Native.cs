@@ -30,6 +30,7 @@ internal static class Native
     internal const uint SWP_FRAMECHANGED = 0x0020;
     internal const uint SWP_SHOWWINDOW = 0x0040;
     internal const uint SWP_NOOWNERZORDER = 0x0200;
+    internal const uint SWP_ASYNCWINDOWPOS = 0x4000;
     internal static readonly IntPtr HWND_TOPMOST = new(-1);
     internal static readonly IntPtr HWND_NOTOPMOST = new(-2);
     internal const uint EVENT_SYSTEM_FOREGROUND = 0x0003;

@@ -35,6 +35,13 @@ internal readonly record struct WindowSnapshot(
 
 internal static class WindowClassifier
 {
+    internal static bool IsAppleMusicTopLevel(IntPtr hwnd)
+    {
+        if (!Native.GetClassName(hwnd).Equals("WinUIDesktopWin32WindowClass", StringComparison.Ordinal)) return false;
+        Native.GetWindowThreadProcessId(hwnd, out var pid);
+        return Native.TryGetProcessName(pid).Equals("AppleMusic", StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static bool TryCapture(IntPtr hwnd, out WindowSnapshot snapshot)
     {
         snapshot = default;

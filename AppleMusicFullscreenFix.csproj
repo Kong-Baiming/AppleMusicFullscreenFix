@@ -11,11 +11,15 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>assets\app-icon.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <Version>1.1.1</Version>
+    <Version>1.1.2</Version>
     <AssemblyTitle>AppleMusicFullscreenFix</AssemblyTitle>
     <Description>Fixes Apple Music full-screen borders and taskbar overlays on secondary Windows monitors.</Description>
     <Authors>AppleMusicFullscreenFix contributors</Authors>
     <Copyright>Copyright (c) 2026 AppleMusicFullscreenFix contributors</Copyright>
     <NeutralLanguage>en</NeutralLanguage>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="tests/**/*.cs;artifacts/**/*.cs" />
+    <EmbeddedResource Include="assets/app-icon.ico" LogicalName="AppleMusicFullscreenFix.app-icon.ico" />
+  </ItemGroup>
 </Project>

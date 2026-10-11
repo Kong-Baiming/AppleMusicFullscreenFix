@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Native.cs" Link="Native.cs" />
+    <Compile Include="../WindowClassifier.cs" Link="WindowClassifier.cs" />
+    <Compile Include="../WindowRepair.cs" Link="WindowRepair.cs" />
+    <Compile Include="../WindowWorker.cs" Link="WindowWorker.cs" />
+    <EmbeddedResource Include="../assets/app-icon.ico" LogicalName="AppleMusicFullscreenFix.app-icon.ico" />
+    <Compile Include="../FixApplicationContext.cs" Link="FixApplicationContext.cs" />
+    <Compile Include="../UiText.cs" Link="UiText.cs" />
+    <Compile Include="../StartupManager.cs" Link="StartupManager.cs" />
+    <Compile Include="../Diagnostic.cs" Link="Diagnostic.cs" />
+  </ItemGroup>
+</Project>

@@ -11,18 +11,23 @@ internal sealed class FixApplicationContext : ApplicationContext
         uint ExStyle,
         Native.RECT WindowRect,
         Native.WINDOWPLACEMENT Placement,
-        bool RestoreOriginalWindowState);
+        bool RestoreOriginalWindowState)
+    {
+        internal bool ShellMarkedFullscreen { get; set; }
+    }
 
     private readonly Dictionary<IntPtr, SavedWindowState> _fixedWindows = new();
     private readonly NotifyIcon _trayIcon;
     private readonly ToolStripMenuItem _startupMenuItem;
     private readonly UiText _text;
-    private readonly System.Windows.Forms.Timer _eventTimer;
-    private readonly System.Windows.Forms.Timer _safetyTimer;
+    private System.Windows.Forms.Timer? _eventTimer;
+    private System.Windows.Forms.Timer? _safetyTimer;
+    private readonly WindowWorker _worker;
     private readonly Native.WinEventProc _winEventCallback;
     private readonly List<IntPtr> _eventHooks = new();
     private int _eventPending = 1;
-    private bool _shuttingDown;
+    private volatile bool _shuttingDown;
+    private bool _exitRequested;
 
     internal FixApplicationContext()
     {
@@ -36,7 +41,7 @@ internal sealed class FixApplicationContext : ApplicationContext
         _startupMenuItem.Click += (_, _) => ToggleStartup();
         menu.Items.Add(_startupMenuItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(_text.ExitAndRestore, null, (_, _) => ExitThread());
+        menu.Items.Add(_text.ExitAndRestore, null, async (_, _) => await RequestExitAsync());
         menu.Opening += (_, _) => _startupMenuItem.Checked = StartupManager.IsEnabled();
         _trayIcon = new NotifyIcon
         {
@@ -47,6 +52,11 @@ internal sealed class FixApplicationContext : ApplicationContext
         };
 
         _winEventCallback = OnWinEvent;
+        _worker = new WindowWorker(StartMonitoring, StopMonitoring);
+    }
+
+    private void StartMonitoring()
+    {
         AddHook(Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_FOREGROUND);
         AddHook(Native.EVENT_SYSTEM_MOVESIZEEND, Native.EVENT_SYSTEM_MOVESIZEEND);
         AddHook(Native.EVENT_SYSTEM_MINIMIZESTART, Native.EVENT_SYSTEM_MINIMIZEEND);
@@ -63,10 +73,12 @@ internal sealed class FixApplicationContext : ApplicationContext
 
     private static Icon LoadApplicationIcon()
     {
+        using var stream = typeof(FixApplicationContext).Assembly
+            .GetManifestResourceStream("AppleMusicFullscreenFix.app-icon.ico");
+        if (stream != null) return new Icon(stream);
         var path = Environment.ProcessPath;
-        return string.IsNullOrWhiteSpace(path)
-            ? SystemIcons.Application
-            : Icon.ExtractAssociatedIcon(path) ?? SystemIcons.Application;
+        return string.IsNullOrWhiteSpace(path) ? (Icon)SystemIcons.Application.Clone()
+            : Icon.ExtractAssociatedIcon(path) ?? (Icon)SystemIcons.Application.Clone();
     }
 
     private void AddHook(uint eventMin, uint eventMax)
@@ -109,7 +121,10 @@ internal sealed class FixApplicationContext : ApplicationContext
         var candidates = new List<WindowSnapshot>();
         Native.EnumWindows((hwnd, _) =>
         {
-            if (WindowClassifier.TryCapture(hwnd, out var candidate) && candidate.IsSecondaryFullscreenCandidate)
+            // Do not query the tray, GDI+, or SystemEvents windows belonging to us.
+            // GetWindowText on another thread in our own process sends WM_GETTEXT.
+            if (WindowClassifier.IsAppleMusicTopLevel(hwnd) &&
+                WindowClassifier.TryCapture(hwnd, out var candidate) && candidate.IsSecondaryFullscreenCandidate)
                 candidates.Add(candidate);
             return true;
         }, IntPtr.Zero);
@@ -128,16 +143,9 @@ internal sealed class FixApplicationContext : ApplicationContext
 
     private static void ApplyFix(WindowSnapshot current, SavedWindowState saved)
     {
-        var fixedStyle = current.Style & ~Native.FaultyFrameStyleMask;
-        var fixedExStyle = current.ExStyle & ~Native.FaultyFrameExStyleMask;
-        if (current.Style != fixedStyle) Native.SetStyle(current.Hwnd, fixedStyle);
-        if (current.ExStyle != fixedExStyle) Native.SetExStyle(current.Hwnd, fixedExStyle);
-        var monitor = current.MonitorInfo.rcMonitor;
-        Native.SetWindowPos(current.Hwnd, Native.HWND_TOPMOST,
-            monitor.left, monitor.top, monitor.Width, monitor.Height,
-            Native.SWP_NOOWNERZORDER | Native.SWP_NOACTIVATE |
-            Native.SWP_FRAMECHANGED | Native.SWP_SHOWWINDOW);
-        Native.MarkFullscreenWindow(current.Hwnd, true);
+        if (!WindowRepair.Apply(current)) return;
+        if (!saved.ShellMarkedFullscreen)
+            saved.ShellMarkedFullscreen = Native.MarkFullscreenWindow(current.Hwnd, true);
     }
 
     private static void Restore(SavedWindowState saved, bool restoreOriginalRect)
@@ -154,7 +162,7 @@ internal sealed class FixApplicationContext : ApplicationContext
                 : Native.HWND_NOTOPMOST;
             Native.SetWindowPos(saved.Hwnd, adoptedInsertAfter, 0, 0, 0, 0,
                 Native.SWP_NOSIZE | Native.SWP_NOMOVE | Native.SWP_NOOWNERZORDER |
-                Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED);
+                Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED | Native.SWP_ASYNCWINDOWPOS);
             return;
         }
 
@@ -171,25 +179,29 @@ internal sealed class FixApplicationContext : ApplicationContext
         var insertAfter = (saved.ExStyle & Native.WS_EX_TOPMOST) != 0
             ? Native.HWND_TOPMOST
             : Native.HWND_NOTOPMOST;
-        var flags = Native.SWP_NOOWNERZORDER | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED;
+        var flags = Native.SWP_NOOWNERZORDER | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED | Native.SWP_ASYNCWINDOWPOS;
         if (restoreOriginalRect) flags |= Native.SWP_SHOWWINDOW;
         Native.SetWindowPos(saved.Hwnd, insertAfter, rect.left, rect.top, rect.Width, rect.Height, flags);
     }
 
-    private void SaveDiagnosticSnapshot()
+    private async void SaveDiagnosticSnapshot()
     {
         try
         {
             var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "AppleMusicFullscreenFix", "Diagnostics");
-            Directory.CreateDirectory(directory);
             var path = Path.Combine(directory, $"diagnostic-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
-            File.WriteAllText(path, Diagnostic.Capture());
-            _trayIcon.ShowBalloonTip(3000, _text.DiagnosticSaved, path, ToolTipIcon.Info);
+            await _worker.InvokeAsync(() =>
+            {
+                Directory.CreateDirectory(directory);
+                File.WriteAllText(path, Diagnostic.Capture());
+                return path;
+            });
+            if (!_shuttingDown) _trayIcon.ShowBalloonTip(3000, _text.DiagnosticSaved, path, ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
-            _trayIcon.ShowBalloonTip(3000, _text.DiagnosticSaveFailed, ex.Message, ToolTipIcon.Error);
+            if (!_shuttingDown) _trayIcon.ShowBalloonTip(3000, _text.DiagnosticSaveFailed, ex.Message, ToolTipIcon.Error);
         }
     }
 
@@ -207,25 +219,49 @@ internal sealed class FixApplicationContext : ApplicationContext
         }
     }
 
-    protected override void ExitThreadCore()
+    private async Task RequestExitAsync()
     {
-        if (_shuttingDown) return;
+        if (_exitRequested) return;
+        _exitRequested = true;
         _shuttingDown = true;
-        _eventTimer.Stop();
-        _safetyTimer.Stop();
+        _worker.RequestStop();
+        try { await _worker.Completion; }
+        catch (Exception ex)
+        {
+            _trayIcon.ShowBalloonTip(3000, _text.DiagnosticSaveFailed, ex.Message, ToolTipIcon.Error);
+        }
+        ExitThread();
+    }
+
+    private void StopMonitoring()
+    {
+        _shuttingDown = true;
+        _eventTimer?.Stop();
+        _safetyTimer?.Stop();
         foreach (var hook in _eventHooks) Native.UnhookWinEvent(hook);
         foreach (var saved in _fixedWindows.Values.ToArray()) Restore(saved, restoreOriginalRect: true);
         _fixedWindows.Clear();
+        _eventTimer?.Dispose();
+        _safetyTimer?.Dispose();
+    }
+
+    protected override void ExitThreadCore()
+    {
+        if (_trayIcon.ContextMenuStrip == null) return;
+        _shuttingDown = true;
+        _worker.RequestStop();
         _trayIcon.Visible = false;
+        var icon = _trayIcon.Icon;
+        _trayIcon.ContextMenuStrip.Dispose();
+        _trayIcon.ContextMenuStrip = null;
         _trayIcon.Dispose();
-        _eventTimer.Dispose();
-        _safetyTimer.Dispose();
+        icon?.Dispose();
         base.ExitThreadCore();
     }
 
-    public new void Dispose()
+    protected override void Dispose(bool disposing)
     {
-        if (!_shuttingDown) ExitThreadCore();
-        base.Dispose();
+        if (disposing) ExitThreadCore();
+        base.Dispose(disposing);
     }
 }

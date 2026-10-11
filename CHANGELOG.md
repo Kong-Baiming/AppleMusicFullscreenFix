@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2
+
+Fixed the volume and ellipsis menus disappearing in full screen, the tray menu freezing, and the tray icon displaying incorrectly.
+
 ## 1.1.1
 
 Fixed the secondary-monitor taskbar remaining visible after the window frame was repaired. While the secondary fullscreen player is active, the utility temporarily keeps it above the taskbar and notifies Windows Shell that it is fullscreen. The original Z-order is restored on fullscreen exit and utility shutdown.

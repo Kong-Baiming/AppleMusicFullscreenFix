@@ -10,6 +10,7 @@ internal static class Diagnostic
     {
         var output = new StringBuilder();
         output.AppendLine($"Captured={DateTimeOffset.Now:O}");
+        output.AppendLine($"UtilityVersion={typeof(Diagnostic).Assembly.GetName().Version}");
         output.AppendLine($"UILanguage={CultureInfo.CurrentUICulture.Name}");
         output.AppendLine($"StartWithWindows={StartupManager.IsEnabled()}");
         output.AppendLine($"ProcessDpiAwareness={Native.GetCurrentProcessDpiAwareness()}");
@@ -18,8 +19,10 @@ internal static class Diagnostic
         Native.EnumWindows((hwnd, _) =>
         {
             Native.GetWindowThreadProcessId(hwnd, out var pid);
+            var className = Native.GetClassName(hwnd);
             if (Native.TryGetProcessName(pid).Equals("AppleMusic", StringComparison.OrdinalIgnoreCase) &&
-                Native.GetClassName(hwnd).Equals("WinUIDesktopWin32WindowClass", StringComparison.Ordinal))
+                (className.Equals("WinUIDesktopWin32WindowClass", StringComparison.Ordinal) ||
+                 className.Equals("Microsoft.UI.Content.PopupWindowSiteBridge", StringComparison.Ordinal)))
                 matches.Add(hwnd);
             return true;
         }, IntPtr.Zero);
