@@ -29,7 +29,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          body: Fixed the volume and ellipsis menus disappearing in full screen, the tray menu freezing, and the tray icon displaying incorrectly.
+          body: Fixed fullscreen detection for localized Apple Music titles and maximized Full-Screen Player windows.
           files: |
             AppleMusicFullscreenFix-*-win-x64.zip
             AppleMusicFullscreenFix-*-win-x64.zip.sha256

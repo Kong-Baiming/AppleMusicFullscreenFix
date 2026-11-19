@@ -6,7 +6,7 @@ internal static class WindowRepair
 {
     internal static WindowRepairPlan Plan(WindowSnapshot current)
     {
-        var style = current.Style & ~Native.FaultyFrameStyleMask;
+        var style = current.Style & ~(Native.FaultyFrameStyleMask | Native.WS_MAXIMIZE);
         var exStyle = current.ExStyle & ~Native.FaultyFrameExStyleMask;
         var frameChanged = style != current.Style || exStyle != current.ExStyle;
         var boundsChanged = !current.WindowRect.Equals(current.MonitorInfo.rcMonitor);

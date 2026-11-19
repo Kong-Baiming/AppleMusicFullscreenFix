@@ -11,6 +11,7 @@ internal static class RegressionTests
     private static void Main()
     {
         Native.SetProcessDpiAwarenessContext(Native.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        TestReportedSnapshot();
         var bounds = Rect(-1920, 0, 0, 1080);
         var repaired = Snapshot(bounds, bounds, Native.WS_VISIBLE, Native.WS_EX_TOPMOST);
         Check(!WindowRepair.Plan(repaired).NeedsUpdate, "An unchanged fullscreen window needs no native writes");
@@ -49,11 +50,118 @@ internal static class RegressionTests
         }
 
         TestNativeMessages();
+        TestMaximizedPlayer();
         TestBusyWindow();
         TestWorkerIsolation();
         TestEmbeddedIcon();
         TestShutdown();
         Console.WriteLine($"Passed {_checks} regression checks.");
+    }
+
+    private static void TestReportedSnapshot()
+    {
+        // Relevant fields transcribed from diagnostic-20261114-175107.txt.
+        var monitor = Rect(-1920, 242, 0, 1322);
+        var player = Snapshot(Rect(-1928, 234, 8, 1330), monitor, 0x15CF0000, 0x100) with
+        {
+            Hwnd = new IntPtr(0x4A097A), ProcessId = 4832, ProcessName = "AppleMusic",
+            Title = "Apple\u00A0Music", ClientRectScreen = Rect(-1920, 265, 0, 1322),
+            ExtendedFrameBounds = monitor,
+            MonitorInfo = new Native.MONITORINFOEX { rcMonitor = monitor, rcWork = monitor }
+        };
+        var library = player with { Hwnd = new IntPtr(0x40D3C), Iconic = true };
+        var mini = player with
+        {
+            Hwnd = new IntPtr(0x2808E2), Title = "Mini-lecteur", Cloaked = true,
+            Style = 0x14CA0000, ExStyle = 0x180
+        };
+        Check(player.IsAppleMusicWindow && !player.WindowMatchesMonitor && player.FrameMatchesMonitor,
+            "The reported NBSP title and invisible frame borders are recognized");
+        Check(!player.IsSecondaryFullscreenCandidate, "Frame equality alone must not match a maximized library");
+        Check(WindowClassifier.HasPlayerCompanions(player, new[] { player, library, mini }),
+            "The reported minimized library and cloaked MiniPlayer identify the separate player");
+        player = player with { HasPlayerCompanions = true };
+        Check(player.IsFramedFullscreenCandidate, "The full reported snapshot is repairable");
+        var plan = WindowRepair.Plan(player);
+        Check(plan.Style == 0x14000000 && plan.ExStyle == 0 && plan.NeedsUpdate,
+            "Repair removes caption, resize frame and maximized state");
+        Check(Has(plan, Native.SWP_FRAMECHANGED) && !Has(plan, Native.SWP_NOSIZE),
+            "Repair recalculates the frame and sizes to monitor bounds");
+        Check(!WindowClassifier.HasPlayerCompanions(player, new[] { mini }), "Missing library fails the guard");
+        Check(!WindowClassifier.HasPlayerCompanions(player, new[] { library }), "Missing MiniPlayer fails the guard");
+        Check(!WindowClassifier.HasPlayerCompanions(player, new[] { library, mini with { ProcessId = 99 } }),
+            "An unrelated process cannot supply a MiniPlayer companion");
+        foreach (var rejected in new[]
+        {
+            player with { HasPlayerCompanions = false }, player with { ExtendedFrameBounds = null },
+            player with { ExtendedFrameBounds = default(Native.RECT) },
+            player with { ExtendedFrameBounds = Rect(-1920, 242, 0, 1274) },
+            player with { MonitorInfo = player.MonitorInfo with { dwFlags = 1 } },
+            player with { Visible = false }, player with { Cloaked = true }, player with { Iconic = true },
+            player with { ProcessName = "OtherApp" }, player with { ClassName = "OtherClass" },
+            player with { Title = "Apple Music Settings" },
+            player with { Title = "Mini-lecteur" }
+        }) Check(!rejected.IsSecondaryFullscreenCandidate, "Non-player, inactive and ambiguous windows are excluded");
+        Check(WindowClassifier.IsPlayerTitle("Apple Music") && WindowClassifier.IsPlayerTitle("APPLE\u00A0MUSIC"),
+            "Both ordinary and NBSP captions work");
+        Check(!WindowClassifier.IsPlayerTitle("AppleMusic") && !WindowClassifier.IsPlayerTitle("Apple  Music"),
+            "Title matching is not broadened to unrelated captions");
+        var repaired = player with
+        {
+            Style = plan.Style, ExStyle = Native.WS_EX_TOPMOST, WindowRect = monitor,
+            ClientRectScreen = monitor, ExtendedFrameBounds = monitor, HasPlayerCompanions = false
+        };
+        Check(repaired.IsSecondaryFullscreenCandidate && !WindowRepair.Plan(repaired).NeedsUpdate,
+            "Repaired player remains stable without repeating frame writes");
+        Check(!player.Title.Equals("Apple Music", StringComparison.OrdinalIgnoreCase) && !player.WindowMatchesMonitor,
+            "The original v1.1.2 predicate rejects the reporter snapshot for both independent reasons");
+        Check((player with { WindowRect = monitor }).IsSecondaryFullscreenCandidate,
+            "NBSP titles also work on the existing exact-outer-bounds path");
+        foreach (var target in new[] { Rect(1920, 0, 3840, 1080), Rect(0, -1080, 1920, 0), Rect(0, 1080, 1920, 2160) })
+        foreach (var padding in new[] { 8, 10, 12, 16 })
+        {
+            var moved = player with
+            {
+                WindowRect = Rect(target.left - padding, target.top - padding, target.right + padding, target.bottom + padding),
+                ExtendedFrameBounds = target, MonitorInfo = player.MonitorInfo with { rcMonitor = target, rcWork = target }
+            };
+            Check(moved.IsSecondaryFullscreenCandidate && !Has(WindowRepair.Plan(moved), Native.SWP_NOSIZE),
+                "Frame matching uses monitor bounds without a fixed position or DPI border width");
+        }
+    }
+
+    private static void TestMaximizedPlayer()
+    {
+        using var window = new ObservedForm { ShowInTaskbar = false };
+        window.Show();
+        window.WindowState = FormWindowState.Maximized;
+        Application.DoEvents();
+        Check(WindowClassifier.TryCapture(window.Handle, out var original) && Native.IsZoomed(window.Handle),
+            "Create a real maximized native window");
+        var placement = new Native.WINDOWPLACEMENT { length = Marshal.SizeOf<Native.WINDOWPLACEMENT>() };
+        Native.GetWindowPlacement(window.Handle, ref placement);
+        var bounds = original.ExtendedFrameBounds ?? original.WindowRect;
+        Check(WindowRepair.Apply(original with { MonitorInfo = original.MonitorInfo with { rcMonitor = bounds } }),
+            "Apply fullscreen repair to a maximized native window");
+        Application.DoEvents();
+        Check(WindowClassifier.TryCapture(window.Handle, out var repaired) && !Native.IsZoomed(window.Handle) &&
+            repaired.WindowRect.Equals(bounds) && repaired.ClientRectScreen.Equals(bounds) && !repaired.HasFaultyFrame,
+            "Repair clears maximization and makes client and outer bounds exact");
+        // Exercise the production restoration path, not a copy of its native calls.
+        var savedType = typeof(FixApplicationContext).GetNestedType("SavedWindowState",
+            System.Reflection.BindingFlags.NonPublic)!;
+        var saved = Activator.CreateInstance(savedType,
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance,
+            null, new object[] { original.Hwnd, original.ProcessId, original.Style, original.ExStyle,
+                original.WindowRect, placement, true }, null);
+        typeof(FixApplicationContext).GetMethod("Restore", System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Static)!.Invoke(null, new[] { saved, (object)true });
+        Application.DoEvents();
+        Check(Native.IsZoomed(window.Handle) && Native.GetStyle(window.Handle) == original.Style &&
+            Native.GetExStyle(window.Handle) == original.ExStyle &&
+            WindowClassifier.TryCapture(window.Handle, out var restored) && restored.WindowRect.Equals(original.WindowRect),
+            "Saved maximized state and styles can be restored exactly");
+        window.Close();
     }
 
     private static void TestNativeMessages()

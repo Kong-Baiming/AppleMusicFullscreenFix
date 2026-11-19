@@ -50,6 +50,7 @@ internal static class Diagnostic
         output.AppendLine($"Process={Native.TryGetProcessName(window.ProcessId)}");
         output.AppendLine($"ProcessPath={Native.TryGetProcessPath(window.ProcessId)}");
         output.AppendLine($"Title={window.Title}");
+        output.AppendLine($"PlayerTitleMatches={WindowClassifier.IsPlayerTitle(window.Title)} HasPlayerCompanions={window.HasPlayerCompanions}");
         output.AppendLine($"Class={window.ClassName}");
         output.AppendLine($"Visible={window.Visible} Cloaked={(window.Cloaked ? 1 : 0)} Iconic={window.Iconic} Zoomed={Native.IsZoomed(hwnd)}");
         output.AppendLine($"Foreground={Native.GetForegroundWindow() == hwnd} ShowCmd={placement.showCmd} NormalPosition={placement.rcNormalPosition}");
@@ -79,6 +80,7 @@ internal static class Diagnostic
         Add(names, style, 0x00080000, "WS_SYSMENU");
         Add(names, style, 0x00020000, "WS_MINIMIZEBOX");
         Add(names, style, 0x00010000, "WS_MAXIMIZEBOX");
+        Add(names, style, Native.WS_MAXIMIZE, "WS_MAXIMIZE");
         Add(names, style, 0x10000000, "WS_VISIBLE");
         Add(names, style, 0x08000000, "WS_DISABLED");
         Add(names, style, 0x04000000, "WS_CLIPSIBLINGS");

@@ -14,6 +14,7 @@ internal static class Native
     internal const uint GW_OWNER = 4;
     internal const uint GA_ROOT = 2;
     internal const uint WS_VISIBLE = 0x10000000;
+    internal const uint WS_MAXIMIZE = 0x01000000;
     internal const uint WS_CAPTION = 0x00C00000;
     internal const uint WS_THICKFRAME = 0x00040000;
     internal const uint WS_SYSMENU = 0x00080000;
@@ -21,6 +22,7 @@ internal static class Native
     internal const uint WS_MAXIMIZEBOX = 0x00010000;
     internal const uint WS_EX_WINDOWEDGE = 0x00000100;
     internal const uint WS_EX_TOPMOST = 0x00000008;
+    internal const uint WS_EX_TOOLWINDOW = 0x00000080;
     internal const uint FaultyFrameStyleMask = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
     internal const uint FaultyFrameExStyleMask = WS_EX_WINDOWEDGE;
     internal const uint SWP_NOSIZE = 0x0001;

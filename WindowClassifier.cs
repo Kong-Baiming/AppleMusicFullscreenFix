@@ -17,24 +17,42 @@ internal readonly record struct WindowSnapshot(
     string Title,
     string ClassName)
 {
+    internal Native.RECT? ExtendedFrameBounds { get; init; }
+    internal bool HasPlayerCompanions { get; init; }
+    internal string? ProcessName { get; init; }
     internal bool IsAppleMusicWindow =>
-        Native.TryGetProcessName(ProcessId).Equals("AppleMusic", StringComparison.OrdinalIgnoreCase) &&
+        (ProcessName ?? Native.TryGetProcessName(ProcessId)).Equals("AppleMusic", StringComparison.OrdinalIgnoreCase) &&
         ClassName.Equals("WinUIDesktopWin32WindowClass", StringComparison.Ordinal) &&
-        Title.Equals("Apple Music", StringComparison.OrdinalIgnoreCase);
+        WindowClassifier.IsPlayerTitle(Title);
 
     internal bool IsPrimary => (MonitorInfo.dwFlags & 1) != 0;
     internal bool WindowMatchesMonitor => WindowClassifier.RectNear(WindowRect, MonitorInfo.rcMonitor, 1);
     internal bool ClientMatchesMonitor => WindowClassifier.RectNear(ClientRectScreen, MonitorInfo.rcMonitor, 1);
+    internal bool FrameMatchesMonitor => ExtendedFrameBounds is { Width: > 0, Height: > 0 } frame &&
+        WindowClassifier.RectNear(frame, MonitorInfo.rcMonitor, 1);
     internal bool HasFaultyFrame =>
         (Style & Native.FaultyFrameStyleMask) != 0 || (ExStyle & Native.FaultyFrameExStyleMask) != 0;
     internal bool IsSecondaryFullscreenCandidate =>
-        IsAppleMusicWindow && Visible && !Cloaked && !Iconic && !IsPrimary && WindowMatchesMonitor;
+        IsAppleMusicWindow && Visible && !Cloaked && !Iconic && !IsPrimary &&
+        (WindowMatchesMonitor || (HasFaultyFrame && FrameMatchesMonitor && HasPlayerCompanions));
     internal bool IsFramedFullscreenCandidate =>
         IsSecondaryFullscreenCandidate && HasFaultyFrame;
 }
 
 internal static class WindowClassifier
 {
+    // Apple Music uses U+00A0 in some locales. Keep the rest of the title exact.
+    internal static bool IsPlayerTitle(string title) =>
+        title.Replace('\u00A0', ' ').Equals("Apple Music", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool HasPlayerCompanions(WindowSnapshot player, IEnumerable<WindowSnapshot> windows)
+    {
+        var siblings = windows.Where(w => w.Hwnd != player.Hwnd && w.ProcessId == player.ProcessId &&
+            w.ClassName == "WinUIDesktopWin32WindowClass").ToArray();
+        return siblings.Any(w => w.IsAppleMusicWindow && w.Iconic) &&
+            siblings.Any(w => w.Cloaked && !w.Iconic && (w.ExStyle & Native.WS_EX_TOOLWINDOW) != 0);
+    }
+
     internal static bool IsAppleMusicTopLevel(IntPtr hwnd)
     {
         if (!Native.GetClassName(hwnd).Equals("WinUIDesktopWin32WindowClass", StringComparison.Ordinal)) return false;
@@ -42,7 +60,9 @@ internal static class WindowClassifier
         return Native.TryGetProcessName(pid).Equals("AppleMusic", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static bool TryCapture(IntPtr hwnd, out WindowSnapshot snapshot)
+    internal static bool TryCapture(IntPtr hwnd, out WindowSnapshot snapshot) => TryCapture(hwnd, out snapshot, true);
+
+    private static bool TryCapture(IntPtr hwnd, out WindowSnapshot snapshot, bool captureCompanions)
     {
         snapshot = default;
         if (!Native.IsWindow(hwnd)) return false;
@@ -64,7 +84,24 @@ internal static class WindowClassifier
         snapshot = new WindowSnapshot(
             hwnd, pid, Native.GetStyle(hwnd), Native.GetExStyle(hwnd), windowRect, clientScreen,
             monitor, info, Native.IsWindowVisible(hwnd), Native.IsCloaked(hwnd) == 1,
-            Native.IsIconic(hwnd), Native.GetWindowText(hwnd), Native.GetClassName(hwnd));
+            Native.IsIconic(hwnd), Native.GetWindowText(hwnd), Native.GetClassName(hwnd))
+            { ProcessName = Native.TryGetProcessName(pid) };
+        if (Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_EXTENDED_FRAME_BOUNDS,
+                out var frame, Marshal.SizeOf<Native.RECT>()) == 0)
+            snapshot = snapshot with { ExtendedFrameBounds = frame };
+        if (captureCompanions && snapshot.IsAppleMusicWindow && snapshot.Visible && !snapshot.Cloaked &&
+            !snapshot.Iconic && !snapshot.IsPrimary && !snapshot.WindowMatchesMonitor && snapshot.FrameMatchesMonitor)
+        {
+            var siblings = new List<WindowSnapshot>();
+            Native.EnumWindows((other, _) =>
+            {
+                Native.GetWindowThreadProcessId(other, out var otherPid);
+                if (other != hwnd && otherPid == pid && Native.GetClassName(other) == "WinUIDesktopWin32WindowClass" &&
+                    TryCapture(other, out var sibling, false)) siblings.Add(sibling);
+                return true;
+            }, IntPtr.Zero);
+            snapshot = snapshot with { HasPlayerCompanions = HasPlayerCompanions(snapshot, siblings) };
+        }
         return true;
     }
 

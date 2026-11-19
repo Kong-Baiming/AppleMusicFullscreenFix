@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3
+
+Fixed fullscreen detection for localized Apple Music titles and maximized Full-Screen Player windows.
+
 ## 1.1.2
 
 Fixed the volume and ellipsis menus disappearing in full screen, the tray menu freezing, and the tray icon displaying incorrectly.
