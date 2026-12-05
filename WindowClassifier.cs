@@ -30,11 +30,17 @@ internal readonly record struct WindowSnapshot(
     internal bool ClientMatchesMonitor => WindowClassifier.RectNear(ClientRectScreen, MonitorInfo.rcMonitor, 1);
     internal bool FrameMatchesMonitor => ExtendedFrameBounds is { Width: > 0, Height: > 0 } frame &&
         WindowClassifier.RectNear(frame, MonitorInfo.rcMonitor, 1);
+    internal bool MaximizedFrameMatchesWorkArea =>
+        (Style & Native.WS_MAXIMIZE) != 0 &&
+        ExtendedFrameBounds is { Width: > 0, Height: > 0 } frame &&
+        WindowClassifier.RectNear(frame, MonitorInfo.rcWork, 1);
+    internal bool HasFramedPlayerBounds => HasFaultyFrame &&
+        (FrameMatchesMonitor || MaximizedFrameMatchesWorkArea);
     internal bool HasFaultyFrame =>
         (Style & Native.FaultyFrameStyleMask) != 0 || (ExStyle & Native.FaultyFrameExStyleMask) != 0;
     internal bool IsSecondaryFullscreenCandidate =>
         IsAppleMusicWindow && Visible && !Cloaked && !Iconic && !IsPrimary &&
-        (WindowMatchesMonitor || (HasFaultyFrame && FrameMatchesMonitor && HasPlayerCompanions));
+        (WindowMatchesMonitor || (HasFramedPlayerBounds && HasPlayerCompanions));
     internal bool IsFramedFullscreenCandidate =>
         IsSecondaryFullscreenCandidate && HasFaultyFrame;
 }
@@ -90,7 +96,7 @@ internal static class WindowClassifier
                 out var frame, Marshal.SizeOf<Native.RECT>()) == 0)
             snapshot = snapshot with { ExtendedFrameBounds = frame };
         if (captureCompanions && snapshot.IsAppleMusicWindow && snapshot.Visible && !snapshot.Cloaked &&
-            !snapshot.Iconic && !snapshot.IsPrimary && !snapshot.WindowMatchesMonitor && snapshot.FrameMatchesMonitor)
+            !snapshot.Iconic && !snapshot.IsPrimary && !snapshot.WindowMatchesMonitor && snapshot.HasFramedPlayerBounds)
         {
             var siblings = new List<WindowSnapshot>();
             Native.EnumWindows((other, _) =>

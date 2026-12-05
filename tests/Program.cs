@@ -82,6 +82,21 @@ internal static class RegressionTests
             "The reported minimized library and cloaked MiniPlayer identify the separate player");
         player = player with { HasPlayerCompanions = true };
         Check(player.IsFramedFullscreenCandidate, "The full reported snapshot is repairable");
+        var workArea = Rect(-2560, -68, 0, 1460);
+        var screen = Rect(-2560, -68, 0, 1532);
+        var workAreaPlayer = player with
+        {
+            WindowRect = Rect(-2571, -79, 11, 1471),
+            ExtendedFrameBounds = workArea,
+            MonitorInfo = new Native.MONITORINFOEX { rcMonitor = screen, rcWork = workArea }
+        };
+        Check(workAreaPlayer.IsFramedFullscreenCandidate && !workAreaPlayer.FrameMatchesMonitor &&
+            !Has(WindowRepair.Plan(workAreaPlayer), Native.SWP_NOSIZE),
+            "Maximized fullscreen player extends from the work area to the entire monitor");
+        Check(!(workAreaPlayer with { HasPlayerCompanions = false }).IsSecondaryFullscreenCandidate,
+            "A maximized library without player companions is excluded");
+        Check(!(workAreaPlayer with { Style = workAreaPlayer.Style & ~Native.WS_MAXIMIZE }).IsSecondaryFullscreenCandidate,
+            "Matching the work area without being maximized is insufficient");
         var plan = WindowRepair.Plan(player);
         Check(plan.Style == 0x14000000 && plan.ExStyle == 0 && plan.NeedsUpdate,
             "Repair removes caption, resize frame and maximized state");
